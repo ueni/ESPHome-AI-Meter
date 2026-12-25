@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 
 #include "ai_on_the_edge.h"
+#include "parallel.h"
 
 #include <cinttypes>
 #include <cmath>
@@ -654,9 +655,11 @@ void AiOnTheEdge::setup() {
   }
 #endif
 
-  // Run the image processing in its own low priority task, so that the main loop stays responsive.
+  // Run the image processing in its own task on core 1 (core 0: WiFi), at the priority of the main loop:
+  // both get their share of the core (the pipeline yields between steps). At the idle priority it got
+  // only the time the main loop and the idle task left.
   const BaseType_t core = portNUM_PROCESSORS > 1 ? 1 : 0;
-  if (xTaskCreatePinnedToCore(processing_task_, "ai_on_the_edge", 16384, this, tskIDLE_PRIORITY, &this->task_,
+  if (xTaskCreatePinnedToCore(processing_task_, "ai_on_the_edge", 16384, this, 1, &this->task_,
                               core) != pdPASS) {
     ESP_LOGE(TAG, "Could not create the processing task");
     this->mark_failed();
@@ -1114,12 +1117,14 @@ void AiOnTheEdge::performance_json_(JsonObject out) {
 
 void AiOnTheEdge::log_resources_() {
   TaskHandle_t httpd = xTaskGetHandle("httpd");
-  ESP_LOGD(TAG, "Memory: internal %u kB free (min %u kB), PSRAM %u kB free (min %u kB); stack left: processing %u, loop %u, web server %d bytes",
+  TaskHandle_t core0 = xTaskGetHandle("aiote_core0");
+  ESP_LOGD(TAG, "Memory: internal %u kB free (min %u kB), PSRAM %u kB free (min %u kB); stack left: processing %u, core 0 worker %d, loop %u, web server %d bytes",
            (unsigned) (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024),
            (unsigned) (heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024),
            (unsigned) (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
            (unsigned) (heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024),
            (unsigned) (this->task_ ? uxTaskGetStackHighWaterMark(this->task_) : 0),
+           core0 ? (int) uxTaskGetStackHighWaterMark(core0) : -1,
            (unsigned) (this->loop_task_ ? uxTaskGetStackHighWaterMark(this->loop_task_) : 0),
            httpd ? (int) uxTaskGetStackHighWaterMark(httpd) : -1);
 }
@@ -1156,6 +1161,7 @@ void AiOnTheEdge::finish_round_() {
 
 void AiOnTheEdge::processing_task_(void *arg) {
   auto *self = static_cast<AiOnTheEdge *>(arg);
+  parallel_start();  // second core for the models and the rotation (worker on core 0, same priority)
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     if (self->state_.load() != FlowState::PROCESSING)
@@ -1163,8 +1169,22 @@ void AiOnTheEdge::processing_task_(void *arg) {
     self->error_.clear();
     bool ok = self->run_pipeline_();
     self->duration_ = millis() - self->start_time_;
-    ESP_LOGD(TAG, "Pipeline finished in %" PRIu32 " ms", self->duration_);
+    const StageTimes &t = self->times_;
+    ESP_LOGD(TAG,
+             "Pipeline finished in %" PRIu32 " ms (decode %" PRIu32 ", rotate %" PRIu32 ", align %" PRIu32
+             ", digits %" PRIu32 ", analogs %" PRIu32 ")",
+             self->duration_, t.decode, t.rotate, t.align, t.digits, t.analogs);
     self->state_ = ok ? FlowState::DONE : FlowState::FAILED;
+    // The result goes out now; the picture for the web interface follows (image_seq tells the page).
+    // A new reading waits for it: its notification stays pending until this task takes it.
+    if (self->encode_pending_) {
+      self->encode_pending_ = false;
+      const uint32_t start = millis();
+      self->encode_debug_image_();
+      self->times_.encode = millis() - start;
+      self->image_seq_++;
+      self->status_dirty_ = true;
+    }
   }
 }
 
@@ -1235,10 +1255,8 @@ bool AiOnTheEdge::run_pipeline_() {
   }
   lap(this->times_.align);
 
-  this->set_status_("encoding image");
-  this->encode_debug_image_();
-  lap(this->times_.encode);
-  vTaskDelay(1);
+  // The picture for the web interface is encoded after the result (processing_task_)
+  this->encode_pending_ = true;
 
   this->set_status_("reading digits");
   if (!this->run_model_(this->digit_model_.get(), true))
@@ -1323,6 +1341,7 @@ void AiOnTheEdge::update_status_json_() {
   doc["interval_s"] = this->get_update_interval() / 1000;
   doc["interval_default_s"] = this->yaml_interval_ms_ / 1000;
   doc["duration_ms"] = this->duration_;
+  doc["image_seq"] = this->image_seq_.load();
   // error_ is owned by the processing task while a picture is processed
   doc["error"] = this->state_.load() == FlowState::PROCESSING ? std::string() : this->error_;
   doc["image_width"] = this->image_.width();

@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 
 #include "cnn.h"
+#include "conv.h"
 
 #include <cmath>
 
@@ -19,6 +20,7 @@ using OpResolver = tflite::MicroMutableOpResolver<12>;
 static OpResolver &get_resolver() {
   static OpResolver *resolver = nullptr;
   if (resolver == nullptr) {
+    conv_kernel_link();  // CONV_2D: the kernel of conv.cpp instead of ESP-NN's generic one
     resolver = new OpResolver();  // NOLINT(cppcoreguidelines-owning-memory)
     // Same operators as CTfLiteClass::MakeStaticResolver of the original firmware (+ a few spares)
     resolver->AddFullyConnected();

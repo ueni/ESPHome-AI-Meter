@@ -1,4 +1,8 @@
+// Image processing (rotation, alignment, resize) runs on every reading: optimized for speed
+#pragma GCC optimize("O2")
+
 #include "image.h"
+#include "parallel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -201,43 +205,46 @@ void rotate_image(RgbImage &img, RgbImage &tmp, float angle, float cx, float cy,
   const uint8_t *src = img.data();
   uint8_t *dst = tmp.data();
 
-  for (int y = 0; y < height; ++y) {
-    for (int x = 0; x < width; ++x) {
-      uint8_t *p_target = dst + 3 * ((size_t) y * width + x);
-      if (!antialiasing) {
-        int x_source = int(m[0][0] * x + m[0][1] * y) + int(m[0][2]);
-        int y_source = int(m[1][0] * x + m[1][1] * y) + int(m[1][2]);
-        if (x_source >= 0 && x_source < org_width && y_source >= 0 && y_source < org_height) {
-          const uint8_t *p = src + 3 * ((size_t) y_source * org_width + x_source);
-          p_target[0] = p[0];
-          p_target[1] = p[1];
-          p_target[2] = p[2];
-        } else {
-          p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
-        }
-      } else {
-        float x_source = m[0][0] * x + m[0][1] * y + m[0][2];
-        float y_source = m[1][0] * x + m[1][1] * y + m[1][2];
-        // floor, not truncation: for -1 < source < 0 truncation gave weights outside 0..1 at the border
-        int x1 = (int) floorf(x_source), x2 = x1 + 1;
-        int y1 = (int) floorf(y_source), y2 = y1 + 1;
-        if (x1 >= 0 && x2 < org_width && y1 >= 0 && y2 < org_height) {
-          float fx = x2 - x_source, fy = y2 - y_source;
-          float q_ul = fx * fy, q_ur = (1 - fx) * fy, q_ol = fx * (1 - fy), q_or = (1 - fx) * (1 - fy);
-          const uint8_t *p_ul = src + 3 * ((size_t) y1 * org_width + x1);
-          const uint8_t *p_ur = src + 3 * ((size_t) y1 * org_width + x2);
-          const uint8_t *p_ol = src + 3 * ((size_t) y2 * org_width + x1);
-          const uint8_t *p_or = src + 3 * ((size_t) y2 * org_width + x2);
-          for (int c = 0; c < 3; c++) {
-            const float v = p_ul[c] * q_ul + p_ur[c] * q_ur + p_ol[c] * q_ol + p_or[c] * q_or;
-            p_target[c] = (uint8_t) (v <= 0 ? 0 : (v >= 255 ? 255 : v));
+  // rows in blocks on both cores
+  parallel_for(height, 16, [&](int y_begin, int y_end) {
+    for (int y = y_begin; y < y_end; ++y) {
+      for (int x = 0; x < width; ++x) {
+        uint8_t *p_target = dst + 3 * ((size_t) y * width + x);
+        if (!antialiasing) {
+          int x_source = int(m[0][0] * x + m[0][1] * y) + int(m[0][2]);
+          int y_source = int(m[1][0] * x + m[1][1] * y) + int(m[1][2]);
+          if (x_source >= 0 && x_source < org_width && y_source >= 0 && y_source < org_height) {
+            const uint8_t *p = src + 3 * ((size_t) y_source * org_width + x_source);
+            p_target[0] = p[0];
+            p_target[1] = p[1];
+            p_target[2] = p[2];
+          } else {
+            p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
           }
         } else {
-          p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
+          float x_source = m[0][0] * x + m[0][1] * y + m[0][2];
+          float y_source = m[1][0] * x + m[1][1] * y + m[1][2];
+          // floor, not truncation: for -1 < source < 0 truncation gave weights outside 0..1 at the border
+          int x1 = (int) floorf(x_source), x2 = x1 + 1;
+          int y1 = (int) floorf(y_source), y2 = y1 + 1;
+          if (x1 >= 0 && x2 < org_width && y1 >= 0 && y2 < org_height) {
+            float fx = x2 - x_source, fy = y2 - y_source;
+            float q_ul = fx * fy, q_ur = (1 - fx) * fy, q_ol = fx * (1 - fy), q_or = (1 - fx) * (1 - fy);
+            const uint8_t *p_ul = src + 3 * ((size_t) y1 * org_width + x1);
+            const uint8_t *p_ur = src + 3 * ((size_t) y1 * org_width + x2);
+            const uint8_t *p_ol = src + 3 * ((size_t) y2 * org_width + x1);
+            const uint8_t *p_or = src + 3 * ((size_t) y2 * org_width + x2);
+            for (int c = 0; c < 3; c++) {
+              const float v = p_ul[c] * q_ul + p_ur[c] * q_ur + p_ol[c] * q_ol + p_or[c] * q_or;
+              p_target[c] = (uint8_t) (v <= 0 ? 0 : (v >= 255 ? 255 : v));
+            }
+          } else {
+            p_target[0] = p_target[1] = p_target[2] = FILL_VALUE;
+          }
         }
       }
     }
-  }
+  });
   img.swap(tmp);  // the result is in tmp: exchange instead of copying the whole frame
 }
 

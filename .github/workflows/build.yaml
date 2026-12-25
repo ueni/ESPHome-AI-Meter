@@ -47,6 +47,7 @@ jobs:
         run: |
           tests/readout/run_tests.sh
           tests/image/run_tests.sh
+          tests/conv/run_tests.sh
 
       - name: Configuration
         working-directory: esphome

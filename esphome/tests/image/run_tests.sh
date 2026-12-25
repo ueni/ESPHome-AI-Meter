@@ -9,5 +9,5 @@ trap 'rm -rf "$BUILD"' EXIT
 mkdir "$BUILD/data"
 cp "$HERE/data/reference.jpg" "$BUILD/"
 python3 -I "$HERE/make_test_images.py" "$HERE/data" "$BUILD/data"
-${CXX:-g++} -std=gnu++17 -O2 -Wall -I"$COMPONENT" "$HERE/test_image.cpp" "$COMPONENT/image.cpp" -o "$BUILD/test_image"
+${CXX:-g++} -std=gnu++17 -O2 -Wall -I"$COMPONENT" "$HERE/test_image.cpp" "$COMPONENT/image.cpp" "$COMPONENT/parallel.cpp" -o "$BUILD/test_image"
 "$BUILD/test_image" "$BUILD/data"

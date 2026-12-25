@@ -439,11 +439,43 @@ flash that build before debugging. USB devices must be passed into the container
   the clock is set are stored with an uptime based time, which is converted once the clock is
   valid. Without a valid rate, a "rate" max-rate check falls back to the absolute change.
 
+## Processing speed
+
+Measured on an ESP32-CAM (ESP32-D0WD-V3, 240 MHz, PSRAM 80 MHz) with 8 digits
+(`dig-cont_0900_s3_q`), 4 dials (`ana-cont_1500_s2_q`), alignment and a rotation:
+
+| Step | v1.0.1 | now |
+|---|---|---|
+| Decode JPEG | 849 ms | 430 ms |
+| Rotation | (not measured) | 173 ms |
+| Alignment | 2188 ms | 782 ms |
+| Encode the picture for the web interface | 1087 ms | after the result |
+| 8 digits | 30701 ms | 3810 ms |
+| 4 dials | 3019 ms | 468 ms |
+| **Result after** | **37.8 s** | **5.6 s** |
+
+* Convolutions (`conv.cpp`): ESP-NN's generic kernel for the ESP32 reads all weights of a layer from
+  flash for every pixel, and they do not fit into the cache together with the activations in PSRAM.
+  The own kernel keeps the weights of one output channel in RAM and goes over all pixels with them;
+  the channels are shared between both cores. Its results are bit-identical to ESP-NN's reference
+  kernel (`tests/conv/`, and checked on the device).
+* Both cores (`parallel.cpp`): a worker task on core 0 takes part of the convolutions and of the
+  rotation; core 0 also runs WiFi, which takes precedence (higher priority).
+* The processing task runs at the priority of the main loop (it ran at the idle priority before,
+  which halved its share of core 1).
+* The picture for the web interface is encoded after the result has been published.
+* Image processing and the convolution kernel are compiled for speed (`-O2`), the rest for size.
+* The ESP32 has no LP core for this: its ULP coprocessor cannot reach PSRAM or the camera.
+
+The remaining time of a digit is about 60% convolution and 40% element-wise operations
+(the batch normalization MUL/ADD with broadcasting, LeakyReLU) in TFLite's reference kernels.
+
 ## Tests
 
 ```bash
 tests/readout/run_tests.sh   # post-processing tests of the original firmware + ESPHome tests
 tests/image/run_tests.sh     # alignment with the reference picture (needs Pillow)
+tests/conv/run_tests.sh      # convolution kernel against the TFLite reference
 ```
 
 The readout tests compile the post-processing tests of the original firmware

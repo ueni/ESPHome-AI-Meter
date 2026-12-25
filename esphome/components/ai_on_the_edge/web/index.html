@@ -1246,8 +1246,12 @@ async function poll() {
     $("btnRead").disabled = busy || S.status.live;
     if (S.status.rounds !== S.rounds) {
       if (S.rounds >= 0) S.lastSeen = Date.now();
-      S.rounds = S.status.rounds; await loadImages();
-    } else if (!drag) renderOverview();
+      S.rounds = S.status.rounds;
+    }
+    // The picture follows the result (image_seq); older firmware: with the reading
+    const seq = S.status.image_seq ?? S.status.rounds;
+    if (seq !== S.imageSeq) { S.imageSeq = seq; await loadImages(); }
+    else if (!drag) renderOverview();
     if (S.page === "setup" && S.step !== "reading" && !drag) renderSteps();
     if (S.page === "device" && !D.busy && !D.netDirty && !D.restarting && Date.now() - (D.at || 0) > 9000) { D.at = Date.now(); loadDevice(); }
   } catch (e) {

@@ -377,6 +377,8 @@ class AiOnTheEdge : public PollingComponent, public camera::CameraListener, publ
   uint32_t request_time_{0};
   uint32_t start_time_{0};
   uint32_t duration_{0};
+  bool encode_pending_{false};             ///< processing task: encode the picture after the result
+  std::atomic<uint32_t> image_seq_{0};     ///< counts the pictures for the web interface
   uint32_t rounds_{0};
   std::string error_;
   std::atomic<const char *> status_{"idle"};
