@@ -556,6 +556,8 @@ rotation 0 s, 5 digits 2.0 s, 1 dial 0.12 s; the marker search adds 0.36 s with 
 | Dial (each) | 755 ms | 130 ms | about 6x |
 | Alignment | 2188 ms | 360–450 ms | about 5x |
 | Decode JPEG | 849 ms | 180–210 ms | about 4x |
+| Rotation | 370 ms | 1–2 ms | practically free (only the needed pixels are computed) |
+| Encode the picture for the web interface | 1087 ms | not needed | saved completely |
 | Flash before the picture | 2 s | 0.5 s | 4x shorter |
 | **8 digits, 4 dials, alignment** | **37.8 s** | **about 4.4 s** | **about 8.5x** |
 
